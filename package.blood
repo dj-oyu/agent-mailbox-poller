@@ -1,0 +1,5 @@
+Package {
+    name: "mailbox_poller"
+    version: "0.1.0"
+    entry: "mailbox_poller.main"
+}

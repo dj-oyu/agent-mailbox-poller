@@ -1,0 +1,32 @@
+namespace mailbox_poller
+
+/// Poll the RDK X5 agent mailbox forever: run poll_once.py, log its
+/// one-line summary with a timestamp, sleep, repeat. The Python helper
+/// owns the OAuth-surrogate MCP call; this program owns the loop.
+pub fn main() needs { std.sys.Host } fails { std.sys.IoError } {
+    let script = "/home/hatch/workspace/agent-mailbox-poller/poll_once.py"
+    let log_path = "/home/hatch/workspace/agent-mailbox-poller/poller.log"
+    let args = std.os.args()
+    let once = args.len() > 0 && args[0] == "--once"
+    let polls: u64 = 0
+    loop {
+        polls = polls + 1
+        if polls > 525600 { break }
+        let cmd: std.sys.Command = std.sys.command("python3")
+        std.sys.arg(mut cmd, script)
+        let line = try {
+            let out: std.sys.Output = std.sys.Process.run(cmd)?
+            out.stdout
+        } catch {
+            std.sys.Nonzero { .. } => "poll failed (nonzero)\n",
+            std.sys.IoError { .. } => "poll failed (io)\n",
+        }
+        let stamp = std.time.format_rfc3339(std.sys.Clock.wall())
+        let entry = "${stamp} ${line}"
+        std.sys.Stdio.write_out(entry)?
+        let prev = try { std.sys.Fs.read_text(log_path)? } catch { std.sys.IoError { .. } => "", _ => "" }
+        std.sys.write_text(log_path, "${prev}${entry}")?
+        if once { break }
+        std.time.sleep(std.time.seconds(60))
+    }
+}

@@ -1,4 +1,5 @@
-inbox.jsonl
+inbox.db
 poller.log
 mailbox_poller
 __pycache__/
+inbox.jsonl.migrated

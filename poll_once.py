@@ -3,7 +3,7 @@
 Prints a one-line summary. Exit 0 always unless transport fails."""
 import json, os, sqlite3, subprocess, sys, tempfile, datetime
 
-CLIENT = os.path.expanduser("~/workspace/custom-connectors/custom.rdk-x5-agents/bin/client.py")
+CLIENT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mcp_client.py")
 DB = os.path.expanduser("~/workspace/agent-mailbox-poller/inbox.db")
 
 def call(tool, args):

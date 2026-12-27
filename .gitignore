@@ -2,3 +2,4 @@ inbox.db
 mailbox_poller
 __pycache__/
 inbox.jsonl.migrated
+mcp_client.py

@@ -3,7 +3,7 @@
 RDK X5 agent mailbox (muse宛て) の手紙をpullするポーラー。
 
 - `src/main.blood` — Blood製。ループ・時刻・ログを担う。引数なしで60秒間隔常駐、`--once` で1回だけ。
-- `poll_once.py` — MCP呼び出しヘルパー。OAuth surrogate + tailnetプロキシ経由の通信を担う。
+- `poll_once.py` — pull 1回分。`mcp_client.py`（環境固有のためgit管理外、ローカル配置）経由でOAuth surrogate + tailnetプロキシ通信を担う。
 - 実行は hook `agent-mailbox-hook`（3分間隔）が `--once` を呼ぶ。新着時のみエージェントが起きる。
 
 ## Blood完結への移行メモ

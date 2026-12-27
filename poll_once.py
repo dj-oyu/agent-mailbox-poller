@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""One mailbox poll: count new letters, pull them, store in inbox.db (SQLite).
-Prints a one-line summary. Exit 0 always unless transport fails."""
-import json, os, sqlite3, subprocess, sys, tempfile, datetime
+"""Mailbox transport only: `count` prints the wait count JSON, `pull`
+prints one letter's raw text. Storage and parsing live in the Blood side."""
+import json, os, subprocess, sys, tempfile
 
 CLIENT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mcp_client.py")
-DB = os.path.expanduser("~/workspace/agent-mailbox-poller/inbox.db")
 
 def call(tool, args):
     env = dict(os.environ)  # proxy port must be set by the caller before exec
@@ -21,26 +20,11 @@ def call(tool, args):
     out = json.loads(r.stdout)
     return "\n".join(c.get("text", "") for c in out.get("content", []))
 
-def store(pulled_at, raw):
-    con = sqlite3.connect(DB)
-    try:
-        con.execute("CREATE TABLE IF NOT EXISTS letters("
-                    "id INTEGER PRIMARY KEY, pulled_at TEXT NOT NULL, raw BLOB NOT NULL)")
-        con.execute("INSERT INTO letters(pulled_at, raw) VALUES(?, ?)",
-                    (pulled_at, sqlite3.Binary(raw.encode())))
-        con.commit()
-    finally:
-        con.close()
-
-def main():
-    count = json.loads(call("wait", {"count_only": True}))
-    new = count.get("new", 0)
-    pulled = 0
-    for _ in range(new):
-        text = call("wait", {"timeout_sec": 5})
-        store(datetime.datetime.now(datetime.timezone.utc).isoformat(), text)
-        pulled += 1
-    print(f"new={new} pulled={pulled} from={count.get('from', {})}")
-
 if __name__ == "__main__":
-    main()
+    mode = sys.argv[1] if len(sys.argv) > 1 else "count"
+    if mode == "count":
+        print(call("wait", {"count_only": True}))
+    elif mode == "pull":
+        sys.stdout.write(call("wait", {"timeout_sec": 5}))
+    else:
+        sys.exit(f"unknown mode: {mode}")

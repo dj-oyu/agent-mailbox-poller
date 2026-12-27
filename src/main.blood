@@ -1,29 +1,128 @@
 namespace mailbox_poller
 
-/// Poll the RDK X5 agent mailbox forever: run poll_once.py, print its
-/// one-line summary with a timestamp, sleep, repeat. The Python helper
-/// owns the OAuth-surrogate MCP call; this program owns the loop.
+/// Poll the RDK X5 agent mailbox: the Python helper only transports
+/// (count / pull via MCP); parsing and SQLite storage live here.
+/// Prints one summary line per poll: `new=N pulled=N from={...}`.
 pub fn main() needs { std.sys.Host } fails { std.sys.IoError } {
     let script = "/home/hatch/workspace/agent-mailbox-poller/poll_once.py"
+    let db_path = "/home/hatch/workspace/agent-mailbox-poller/inbox.db"
     let args = std.os.args()
     let once = args.len() > 0 && args[0] == "--once"
     let polls: u64 = 0
     loop {
         polls = polls + 1
         if polls > 525600 { break }
-        let cmd: std.sys.Command = std.sys.command("python3")
-        std.sys.arg(mut cmd, script)
-        let line = try {
-            let out: std.sys.Output = std.sys.Process.run(cmd)?
-            out.stdout
-        } catch {
-            std.sys.Nonzero { .. } => "poll failed (nonzero)\n",
-            std.sys.IoError { .. } => "poll failed (io)\n",
-        }
         let stamp = std.time.format_rfc3339(std.sys.Clock.wall())
-        let entry = "${stamp} ${line}"
-        std.sys.Stdio.write_out(entry)?
+        let count_text = run_helper(script, "count")
+        let new_count = parse_new(count_text)
+        let pulled = pull_and_store(script, db_path, new_count, stamp)
+        std.sys.Stdio.write_out("${stamp} new=${new_count} pulled=${pulled}\n")?
         if once { break }
         std.time.sleep(std.time.seconds(60))
     }
+}
+
+priv fn run_helper(script: str, mode: str) -> str needs { std.sys.Host } {
+    let cmd: std.sys.Command = std.sys.command("python3")
+    std.sys.arg(mut cmd, script)
+    std.sys.arg(mut cmd, mode)
+    try {
+        let out: std.sys.Output = std.sys.Process.run(cmd)?
+        out.stdout
+    } catch {
+        std.sys.Nonzero { .. } => "",
+        std.sys.IoError { .. } => "",
+    }
+}
+
+/// Extract N from `{"new": N, ...}`; 0 when absent or malformed.
+priv fn parse_new(text: str) -> u64 {
+    let bytes = std.bytes.of_str(text).view_of()
+    let needle = std.bytes.of_str("\"new\"").view_of()
+    let start = 0
+    if find(bytes, needle) is .Some(pos) { start = pos } else { return 0 }
+    let i = start + needle.len()
+    let n: u64 = 0
+    let seen = false
+    while i < bytes.len() {
+        let c = bytes[i]
+        if c >= 48 && c <= 57 {
+            n = n * 10 + (c - 48).to_u64()
+            seen = true
+        } else if seen {
+            break
+        }
+        i = i + 1
+    }
+    n
+}
+
+priv fn find(hay: [u8], needle: [u8]) -> Option<u64> {
+    if needle.len() == 0 || hay.len() < needle.len() { return .None }
+    let i: u64 = 0
+    while i + needle.len() <= hay.len() {
+        let j: u64 = 0
+        let hit = true
+        while j < needle.len() {
+            if hay[i + j] != needle[j] { hit = false; break }
+            j = j + 1
+        }
+        if hit { return .Some(i) }
+        i = i + 1
+    }
+    .None
+}
+
+priv fn pull_and_store(script: str, db_path: str, count: u64, stamp: str) -> u64 needs { std.sys.Host } {
+    if count == 0 { return 0 }
+    let db = try { bsqlite.Database.open_rw(db_path)? } catch { _ => return 0 }
+    defer bsqlite.Database.close(move db)
+    let created = try {
+        db.exec("CREATE TABLE IF NOT EXISTS letters(id INTEGER PRIMARY KEY, pulled_at TEXT NOT NULL, raw BLOB NOT NULL)")?
+        true
+    } catch { _ => false }
+    if !created { return 0 }
+    let pulled: u64 = 0
+    let i: u64 = 0
+    while i < count {
+        let raw = run_helper(script, "pull")
+        if raw.len() == 0 { break }
+        let params: Vec<bsqlite.OwnedVal> = [
+            bsqlite.OwnedVal.Text(std.bytes.of_str(stamp)),
+            bsqlite.OwnedVal.Blob(std.bytes.of_str(raw)),
+        ]
+        let ok = try {
+            db.exec_params("INSERT INTO letters(pulled_at, raw) VALUES(?, ?)", params.view_of())?
+            true
+        } catch { _ => false }
+        if !ok { break }
+        pulled = pulled + 1
+        i = i + 1
+    }
+    pulled
+}
+
+test "parse_new reads count" {
+    assert parse_new("{\"new\": 3, \"from\": {\"claude\": 3}}") == 3
+    assert parse_new("{\"new\":0}") == 0
+    assert parse_new("garbage") == 0
+}
+
+test "bsqlite insert roundtrip" {
+    provide { std.sys.Host } { insert_roundtrip()? }
+}
+
+priv fn insert_roundtrip() needs { std.sys.Host } fails { bsqlite.Error } {
+    let path = "/tmp/mailbox_poller_test.db"
+    let db = bsqlite.Database.open_rw(path)?
+    defer bsqlite.Database.close(move db)
+    db.exec("CREATE TABLE IF NOT EXISTS letters(id INTEGER PRIMARY KEY, pulled_at TEXT NOT NULL, raw BLOB NOT NULL)")?
+    let params: Vec<bsqlite.OwnedVal> = [
+        bsqlite.OwnedVal.Text(std.bytes.of_str("2026-12-27T00:00:00Z")),
+        bsqlite.OwnedVal.Blob(std.bytes.of_str("hello")),
+    ]
+    db.exec_params("INSERT INTO letters(pulled_at, raw) VALUES(?, ?)", params.view_of())?
+    let none: Vec<bsqlite.OwnedVal> = []
+    let rows = db.query_params("SELECT COUNT(*) FROM letters", none.view_of())?
+    assert rows.cell(0, 0) is .Some(v) && v is bsqlite.OwnedVal.Int(n) && n >= 1
 }
